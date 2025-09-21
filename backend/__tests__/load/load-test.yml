@@ -1,0 +1,172 @@
+config:
+  target: 'http://localhost:3001'
+  phases:
+    # Warm up phase
+    - duration: 60
+      arrivalRate: 5
+      name: "Warm up"
+    # Load testing phase
+    - duration: 300
+      arrivalRate: 20
+      name: "Load test"
+    # Spike testing phase
+    - duration: 60
+      arrivalRate: 50
+      name: "Spike test"
+    # Stress testing phase
+    - duration: 120
+      arrivalRate: 100
+      name: "Stress test"
+  payload:
+    path: "./test-users.csv"
+    fields:
+      - "email"
+      - "password"
+      - "firstName"
+      - "lastName"
+  processor: "./load-test-helpers.js"
+
+scenarios:
+  # Authentication flow testing
+  - name: "User Registration Flow"
+    weight: 30
+    flow:
+      - post:
+          url: "/api/auth/register"
+          json:
+            email: "load-test-{{ $randomInt(1, 10000) }}@example.com"
+            password: "LoadTest123!"
+            firstName: "Load"
+            lastName: "Test"
+          capture:
+            - json: "$.user.id"
+              as: "userId"
+            - json: "$.tokens.accessToken"
+              as: "accessToken"
+            - json: "$.tokens.refreshToken"
+              as: "refreshToken"
+          expect:
+            - statusCode: 201
+            - hasProperty: "user.id"
+            - hasProperty: "tokens.accessToken"
+      - think: 5
+      - post:
+          url: "/api/auth/verify-email"
+          json:
+            userId: "{{ userId }}"
+          headers:
+            Authorization: "Bearer {{ accessToken }}"
+          expect:
+            - statusCode: 200
+
+  - name: "User Login Flow"
+    weight: 40
+    flow:
+      - post:
+          url: "/api/auth/login"
+          json:
+            email: "{{ email }}"
+            password: "{{ password }}"
+          capture:
+            - json: "$.tokens.accessToken"
+              as: "accessToken"
+            - json: "$.tokens.refreshToken"
+              as: "refreshToken"
+          expect:
+            - statusCode: 200
+            - hasProperty: "tokens.accessToken"
+      - think: 2
+      - post:
+          url: "/api/auth/refresh"
+          json:
+            refreshToken: "{{ refreshToken }}"
+          expect:
+            - statusCode: 200
+            - hasProperty: "accessToken"
+
+  - name: "Password Reset Flow"
+    weight: 15
+    flow:
+      - post:
+          url: "/api/auth/forgot-password"
+          json:
+            email: "{{ email }}"
+          expect:
+            - statusCode: 200
+      - think: 10
+      # Simulate clicking reset link (would normally come from email)
+      - get:
+          url: "/api/auth/validate-reset-token/dummy-token"
+          expect:
+            - statusCode: [400, 404] # Expected to fail in load test
+
+  - name: "Rate Limiting Test"
+    weight: 15
+    flow:
+      - loop:
+          - post:
+              url: "/api/auth/login"
+              json:
+                email: "invalid@example.com"
+                password: "wrongpassword"
+              expect:
+                - statusCode: [401, 429] # Unauthorized or rate limited
+          count: 6
+          
+  # SEO API endpoints testing (when implemented)
+  - name: "Keyword Research API"
+    weight: 20
+    flow:
+      - post:
+          url: "/api/auth/login"
+          json:
+            email: "{{ email }}"
+            password: "{{ password }}"
+          capture:
+            - json: "$.tokens.accessToken"
+              as: "accessToken"
+          expect:
+            - statusCode: 200
+      - get:
+          url: "/api/keywords/research"
+          qs:
+            q: "seo tools"
+            location: "US"
+            language: "en"
+          headers:
+            Authorization: "Bearer {{ accessToken }}"
+          expect:
+            - statusCode: [200, 404] # May not be implemented yet
+
+# Performance benchmarks
+expect:
+  # Response time expectations
+  - p95: 500  # 95% of requests should complete within 500ms
+  - p99: 1000 # 99% of requests should complete within 1000ms
+  - median: 200 # Median response time should be under 200ms
+  
+  # Error rate expectations  
+  - maxErrorRate: 0.5 # No more than 0.5% error rate
+
+# Metrics to track
+metrics:
+  - name: "auth_registration_duration"
+    unit: "ms"
+  - name: "auth_login_duration" 
+    unit: "ms"
+  - name: "token_refresh_duration"
+    unit: "ms"
+
+# Custom checks
+checks:
+  # Memory usage shouldn't exceed 80% during load test
+  memory_usage_ok:
+    threshold: 80
+    
+  # CPU usage shouldn't exceed 85% during load test  
+  cpu_usage_ok:
+    threshold: 85
+    
+  # Response times should be consistent
+  response_time_consistency:
+    threshold: 0.1 # Coefficient of variation should be < 0.1

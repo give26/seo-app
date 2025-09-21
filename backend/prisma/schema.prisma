@@ -1,0 +1,605 @@
+// SEOMax Analytics Database Schema
+// Comprehensive data model for SEO analytics platform with transparent billing
+
+generator client {
+  provider = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// User Management
+model User {
+  id            String   @id @default(uuid())
+  email         String   @unique
+  password      String
+  role          UserRole @default(USER)
+  isVerified    Boolean  @default(false)
+  isActive      Boolean  @default(true)
+  lastLoginAt   DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  // Relations
+  profile       UserProfile?
+  sessions      Session[]
+  organizations OrganizationMember[]
+  projects      ProjectMember[]
+  keywordLists  KeywordList[]
+  reports       Report[]
+  subscriptions Subscription[]
+  billingHistory BillingTransaction[]
+  auditLogs     AuditLog[]
+
+  @@map("users")
+}
+
+enum UserRole {
+  USER
+  ADMIN
+  SUPER_ADMIN
+}
+
+model UserProfile {
+  id          String   @id @default(uuid())
+  userId      String   @unique
+  firstName   String
+  lastName    String
+  avatar      String?
+  phone       String?
+  timezone    String   @default("UTC")
+  language    String   @default("en")
+  preferences Json     @default("{}")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_profiles")
+}
+
+// Session Management
+model Session {
+  id        String   @id @default(uuid())
+  userId    String
+  token     String   @unique
+  type      SessionType
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+enum SessionType {
+  ACCESS
+  REFRESH
+  RESET_PASSWORD
+  EMAIL_VERIFICATION
+}
+
+// Organization and Team Management
+model Organization {
+  id          String   @id @default(uuid())
+  name        String
+  slug        String   @unique
+  description String?
+  logo        String?
+  settings    Json     @default("{}")
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  members       OrganizationMember[]
+  projects      Project[]
+  subscriptions Subscription[]
+  billingHistory BillingTransaction[]
+
+  @@map("organizations")
+}
+
+model OrganizationMember {
+  id             String   @id @default(uuid())
+  userId         String
+  organizationId String
+  role           OrganizationRole
+  isActive       Boolean  @default(true)
+  joinedAt       DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  // Relations
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, organizationId])
+  @@map("organization_members")
+}
+
+enum OrganizationRole {
+  MEMBER
+  ADMIN
+  OWNER
+}
+
+// Project Management
+model Project {
+  id             String   @id @default(uuid())
+  organizationId String
+  name           String
+  slug           String
+  description    String?
+  website        String
+  settings       Json     @default("{}")
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  // Relations
+  organization  Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  members       ProjectMember[]
+  keywordLists  KeywordList[]
+  competitors   Competitor[]
+  backlinks     Backlink[]
+  rankTracking  RankTracking[]
+  audits        TechnicalAudit[]
+  reports       Report[]
+
+  @@unique([organizationId, slug])
+  @@map("projects")
+}
+
+model ProjectMember {
+  id        String      @id @default(uuid())
+  userId    String
+  projectId String
+  role      ProjectRole
+  isActive  Boolean     @default(true)
+  joinedAt  DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+
+  // Relations
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, projectId])
+  @@map("project_members")
+}
+
+enum ProjectRole {
+  VIEWER
+  EDITOR
+  ADMIN
+}
+
+// SEO Data Models
+model KeywordList {
+  id          String   @id @default(uuid())
+  userId      String
+  projectId   String?
+  name        String
+  description String?
+  isPublic    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project  Project?  @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  keywords Keyword[]
+
+  @@map("keyword_lists")
+}
+
+model Keyword {
+  id            String   @id @default(uuid())
+  keywordListId String
+  term          String
+  language      String   @default("en")
+  location      String   @default("US")
+  searchVolume  Int?
+  difficulty    Float?
+  cpc           Float?
+  competition   Float?
+  intent        KeywordIntent?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  // Relations
+  keywordList   KeywordList     @relation(fields: [keywordListId], references: [id], onDelete: Cascade)
+  rankTracking  RankTracking[]
+  keywordMetrics KeywordMetric[]
+
+  @@unique([keywordListId, term, language, location])
+  @@map("keywords")
+}
+
+enum KeywordIntent {
+  INFORMATIONAL
+  NAVIGATIONAL
+  TRANSACTIONAL
+  COMMERCIAL
+}
+
+model KeywordMetric {
+  id              String   @id @default(uuid())
+  keywordId       String
+  date            DateTime @db.Date
+  searchVolume    Int?
+  difficulty      Float?
+  cpc             Float?
+  competition     Float?
+  serp            Json     @default("{}") // SERP features
+  dataSource      String
+  accuracyScore   Float?   // Data accuracy verification
+  createdAt       DateTime @default(now())
+
+  // Relations
+  keyword Keyword @relation(fields: [keywordId], references: [id], onDelete: Cascade)
+
+  @@unique([keywordId, date, dataSource])
+  @@map("keyword_metrics")
+}
+
+// Competitor Analysis
+model Competitor {
+  id        String   @id @default(uuid())
+  projectId String
+  domain    String
+  name      String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  project           Project             @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  competitorMetrics CompetitorMetric[]
+
+  @@unique([projectId, domain])
+  @@map("competitors")
+}
+
+model CompetitorMetric {
+  id              String   @id @default(uuid())
+  competitorId    String
+  date            DateTime @db.Date
+  organicKeywords Int?
+  organicTraffic  Int?
+  paidKeywords    Int?
+  paidTraffic     Int?
+  backlinks       Int?
+  domainRating    Float?
+  dataSource      String
+  createdAt       DateTime @default(now())
+
+  // Relations
+  competitor Competitor @relation(fields: [competitorId], references: [id], onDelete: Cascade)
+
+  @@unique([competitorId, date, dataSource])
+  @@map("competitor_metrics")
+}
+
+// Rank Tracking
+model RankTracking {
+  id        String   @id @default(uuid())
+  projectId String
+  keywordId String
+  url       String
+  device    DeviceType @default(DESKTOP)
+  language  String     @default("en")
+  location  String     @default("US")
+  isActive  Boolean    @default(true)
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  // Relations
+  project     Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  keyword     Keyword           @relation(fields: [keywordId], references: [id], onDelete: Cascade)
+  rankings    RankingHistory[]
+
+  @@unique([projectId, keywordId, url, device])
+  @@map("rank_tracking")
+}
+
+enum DeviceType {
+  DESKTOP
+  MOBILE
+  TABLET
+}
+
+model RankingHistory {
+  id             String   @id @default(uuid())
+  rankTrackingId String
+  date           DateTime @db.Date
+  position       Int?
+  url            String
+  title          String?
+  description    String?
+  features       Json     @default("{}") // SERP features
+  createdAt      DateTime @default(now())
+
+  // Relations
+  rankTracking RankTracking @relation(fields: [rankTrackingId], references: [id], onDelete: Cascade)
+
+  @@unique([rankTrackingId, date])
+  @@map("ranking_history")
+}
+
+// Backlink Analysis
+model Backlink {
+  id            String   @id @default(uuid())
+  projectId     String
+  sourceUrl     String
+  sourceDomain  String
+  targetUrl     String
+  anchorText    String?
+  linkType      LinkType
+  doFollow      Boolean  @default(true)
+  isActive      Boolean  @default(true)
+  firstSeen     DateTime
+  lastSeen      DateTime
+  domainRating  Float?
+  pageRating    Float?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  // Relations
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, sourceUrl, targetUrl])
+  @@map("backlinks")
+}
+
+enum LinkType {
+  TEXT
+  IMAGE
+  REDIRECT
+  FORM
+  FRAME
+}
+
+// Technical SEO Audits
+model TechnicalAudit {
+  id        String   @id @default(uuid())
+  projectId String
+  url       String
+  status    AuditStatus @default(PENDING)
+  score     Float?
+  issues    Json        @default("{}") // Categorized issues
+  results   Json        @default("{}") // Detailed audit results
+  createdAt DateTime    @default(now())
+  updatedAt DateTime    @updatedAt
+
+  // Relations
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@map("technical_audits")
+}
+
+enum AuditStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+// Reporting
+model Report {
+  id          String     @id @default(uuid())
+  userId      String
+  projectId   String?
+  name        String
+  type        ReportType
+  description String?
+  config      Json       @default("{}")
+  schedule    Json?      // Cron expression for scheduled reports
+  isActive    Boolean    @default(true)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  // Relations
+  user       User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  project    Project?           @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  executions ReportExecution[]
+
+  @@map("reports")
+}
+
+enum ReportType {
+  KEYWORD_RANKING
+  COMPETITOR_ANALYSIS
+  BACKLINK_ANALYSIS
+  TECHNICAL_AUDIT
+  CUSTOM
+}
+
+model ReportExecution {
+  id        String        @id @default(uuid())
+  reportId  String
+  status    ExecutionStatus @default(PENDING)
+  data      Json?         // Generated report data
+  filePath  String?       // Path to generated file
+  error     String?
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+
+  // Relations
+  report Report @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@map("report_executions")
+}
+
+enum ExecutionStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+// Billing and Subscriptions
+model Subscription {
+  id             String         @id @default(uuid())
+  userId         String?
+  organizationId String?
+  planId         String
+  status         SubscriptionStatus
+  currentPeriodStart DateTime
+  currentPeriodEnd   DateTime
+  cancelAtPeriodEnd  Boolean        @default(false)
+  canceledAt     DateTime?
+  trialEnd       DateTime?
+  metadata       Json           @default("{}")
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  // Relations
+  user         User?         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  plan         SubscriptionPlan @relation(fields: [planId], references: [id])
+
+  @@map("subscriptions")
+}
+
+enum SubscriptionStatus {
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  CANCELED
+  UNPAID
+}
+
+model SubscriptionPlan {
+  id            String   @id @default(uuid())
+  name          String   @unique
+  description   String?
+  priceMonthly  Int      // Price in cents
+  priceYearly   Int?     // Price in cents (discounted)
+  features      Json     @default("{}")
+  limits        Json     @default("{}") // Usage limits
+  isActive      Boolean  @default(true)
+  sortOrder     Int      @default(0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  // Relations
+  subscriptions Subscription[]
+
+  @@map("subscription_plans")
+}
+
+model BillingTransaction {
+  id             String        @id @default(uuid())
+  userId         String?
+  organizationId String?
+  type           TransactionType
+  amount         Int           // Amount in cents
+  currency       String        @default("usd")
+  status         PaymentStatus
+  description    String?
+  metadata       Json          @default("{}")
+  stripeId       String?       // Stripe payment ID
+  invoiceUrl     String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  // Relations
+  user         User?         @relation(fields: [userId], references: [id], onDelete: SetNull)
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+
+  @@map("billing_transactions")
+}
+
+enum TransactionType {
+  SUBSCRIPTION
+  ONE_TIME
+  REFUND
+  CREDIT
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  CANCELED
+  REFUNDED
+}
+
+// Usage Tracking for Transparent Billing
+model UsageRecord {
+  id       String   @id @default(uuid())
+  userId   String
+  resource String   // Type of resource used (api_calls, keyword_checks, etc.)
+  quantity Int      // Amount used
+  date     DateTime @db.Date
+  metadata Json     @default("{}")
+  createdAt DateTime @default(now())
+
+  @@unique([userId, resource, date])
+  @@map("usage_records")
+}
+
+// Audit Logging
+model AuditLog {
+  id        String   @id @default(uuid())
+  userId    String?
+  action    String
+  resource  String
+  resourceId String?
+  details   Json     @default("{}")
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  // Relations
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([resource, resourceId])
+  @@map("audit_logs")
+}
+
+// Notification System
+model Notification {
+  id        String           @id @default(uuid())
+  userId    String
+  type      NotificationType
+  title     String
+  message   String
+  data      Json             @default("{}")
+  isRead    Boolean          @default(false)
+  createdAt DateTime         @default(now())
+  readAt    DateTime?
+
+  @@index([userId, isRead])
+  @@index([createdAt])
+  @@map("notifications")
+}
+
+enum NotificationType {
+  RANK_CHANGE
+  NEW_BACKLINK
+  AUDIT_COMPLETED
+  BILLING_ALERT
+  SYSTEM_UPDATE
+  TEAM_INVITATION
+}
+
+// System Configuration
+model SystemConfig {
+  id        String   @id @default(uuid())
+  key       String   @unique
+  value     Json
+  description String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("system_config")
+}
